@@ -1,0 +1,35 @@
+{
+  "panel_size": 18,
+  "variants": {
+    "base": {
+      "cases": 18,
+      "generation_counts": {
+        "live": 18
+      },
+      "mean_total_tokens": 499.8888888888889,
+      "assertion_match": 0.2222222222222222,
+      "expected_citation_present": 0,
+      "latency_ms": 1735.5501444512306
+    },
+    "rag": {
+      "cases": 18,
+      "generation_counts": {
+        "live": 18
+      },
+      "mean_total_tokens": 867.0555555555555,
+      "assertion_match": 0.8888888888888888,
+      "expected_citation_present": 0,
+      "latency_ms": 1345.8531166607927
+    },
+    "agent": {
+      "cases": 18,
+      "generation_counts": {
+        "live_with_extractive_fallback": 18
+      },
+      "mean_total_tokens": 865.5,
+      "assertion_match": 1,
+      "expected_citation_present": 1,
+      "latency_ms": 1851.4482833464474
+    }
+  }
+}

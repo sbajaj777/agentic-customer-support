@@ -1,0 +1,40 @@
+{
+  "cases": 144,
+  "routing": {
+    "policy": 144
+  },
+  "retrieval_at_5": {
+    "hybrid": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "mean_ms": 31.932559723726527,
+      "k": 5
+    },
+    "rerank": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.7875,
+      "ndcg_at_k": 0.8405862326303811,
+      "mean_ms": 105.29758402521514,
+      "k": 5
+    },
+    "rerank_heading": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.9861111111111112,
+      "ndcg_at_k": 0.9897480487103183,
+      "mean_ms": 115.4098840254139,
+      "k": 5
+    },
+    "rerank_blend": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "mean_ms": 120.00657638782286,
+      "k": 5
+    }
+  }
+}

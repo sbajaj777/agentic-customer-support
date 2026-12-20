@@ -1,0 +1,28 @@
+services:
+  api:
+    build: .
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      SUPPORT_ISOLATED_DEMO: "1"
+    volumes:
+      - support-data:/app/data
+      - ./results:/app/results:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  portal:
+    build: .
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["streamlit", "run", "app.py", "--server.address", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  support-data:
+

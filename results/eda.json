@@ -1,0 +1,93 @@
+{
+  "counts": {
+    "customers": 5000,
+    "products": 1000,
+    "orders": 20000,
+    "items": 40101,
+    "payments": 20000,
+    "shipments": 17257,
+    "refunds": 2000,
+    "tickets": 5000
+  },
+  "missing": {
+    "customers": {
+      "id": 0,
+      "name": 0
+    },
+    "products": {
+      "id": 0,
+      "name": 0,
+      "category": 0,
+      "cents": 0,
+      "warranty": 0,
+      "specs": 0
+    },
+    "orders": {
+      "id": 0,
+      "customer": 0,
+      "placed": 0,
+      "status": 0,
+      "address": 0
+    },
+    "items": {
+      "order_id": 0,
+      "product": 0,
+      "quantity": 0,
+      "cents": 0
+    },
+    "payments": {
+      "order_id": 0,
+      "method": 0,
+      "status": 0,
+      "cents": 0
+    },
+    "shipments": {
+      "order_id": 0,
+      "expected": 0,
+      "delivered": 2025,
+      "tracking": 0
+    },
+    "refunds": {
+      "id": 0,
+      "order_id": 0,
+      "cents": 0,
+      "status": 0
+    },
+    "tickets": {
+      "id": 0,
+      "customer": 0,
+      "order_id": 0,
+      "category": 0,
+      "status": 0
+    }
+  },
+  "order_statuses": {
+    "delivered": 10333,
+    "returned": 3272,
+    "shipped": 2025,
+    "processing": 1772,
+    "damaged": 1627,
+    "cancelled": 971
+  },
+  "refund_statuses": {
+    "completed": 2000
+  },
+  "refund_total_cents": 279664215,
+  "product_categories": {
+    "Audio": 200,
+    "Home": 200,
+    "Outdoor": 200,
+    "Office": 200,
+    "Computing": 200
+  },
+  "delivered_late": 6163,
+  "complaints": {
+    "product question": 3010,
+    "return": 799,
+    "delivery": 519,
+    "damage": 407,
+    "cancellation": 265
+  },
+  "foreign_key_errors": 0,
+  "payment_total_mismatches": 0
+}

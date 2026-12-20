@@ -1,0 +1,68 @@
+{
+  "generation": "extractive policy responses; no live LLM comparison",
+  "development_sweep": {},
+  "retrieval": {
+    "dense": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.9486111111111111,
+      "ndcg_at_k": 0.9615851406996149,
+      "mean_ms": 13.051594995583097,
+      "k": 5
+    },
+    "bm25": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.9972222222222222,
+      "ndcg_at_k": 0.9979496097420637,
+      "mean_ms": 0.1574488909682259,
+      "k": 5
+    },
+    "hybrid": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "mean_ms": 12.622015554613123,
+      "k": 5
+    },
+    "rerank": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.8,
+      "ndcg_at_k": 0.8501221699248602,
+      "mean_ms": 105.10060999949928,
+      "k": 5
+    },
+    "rerank_heading": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 0.9805555555555555,
+      "ndcg_at_k": 0.9856472681944456,
+      "mean_ms": 115.77955833571549,
+      "k": 5
+    },
+    "rerank_blend": {
+      "precision_at_k": 0.2,
+      "recall_at_k": 1,
+      "mrr": 1.0,
+      "ndcg_at_k": 1.0,
+      "mean_ms": 118.56140333240748,
+      "k": 5
+    }
+  },
+  "extractive_information": {
+    "cases": 180,
+    "assertion_match": 1,
+    "expected_citation_present": 1
+  },
+  "information_failures": {},
+  "transaction_cases": 24,
+  "agent_workflow": {
+    "intent_ok": 1,
+    "approval_ok": 1,
+    "outcome_ok": 1,
+    "latency_ms": 14.727083333333333
+  },
+  "failure_categories": {}
+}
