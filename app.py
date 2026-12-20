@@ -21,16 +21,18 @@ BASE = os.getenv("SUPPORT_API", "http://127.0.0.1:8000")
 
 
 @st.cache_resource
-def embedded_backend():
+def seed_embedded_store():
     from scripts.seed import seed
-    from support.api import app
 
     seed()
-    return app
+    return True
 
 
 async def embedded_request(method, path, headers, **kwargs):
-    transport = httpx.ASGITransport(app=embedded_backend())
+    from support.api import app
+
+    seed_embedded_store()
+    transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://embedded") as client:
         return await client.request(method, path, headers=headers, **kwargs)
 
@@ -54,7 +56,14 @@ try:
     support, orders, products, tickets, evaluation = st.tabs(["Support", "Orders", "Catalogue", "Tickets", "Evaluation"])
     with support:
         chat, inspection = st.columns([2, 1], gap="large")
-        state = api("GET", "/history")
+        try:
+            state = api("GET", "/history")
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            st.session_state.pop("token", None)
+            st.session_state.pop("customer", None)
+            st.rerun()
         pending = state["pending"]
         with chat:
             query = None
