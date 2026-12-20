@@ -12,10 +12,11 @@ from langgraph.graph import END, START, StateGraph
 from support import tools
 from support.catalogue_query import BUYING, catalogue_budget, catalogue_filters, price
 from support.db import connect, one
-from support.llm import complete, normalize_citations, request_order_lookup
+from support.llm import classify_read_intent, complete, normalize_citations, request_order_lookup
 from support.retrieval import Retriever, configured_search
 
-RULE_POLICY = {"refund": "REF-01", "cancel": "CAN-01", "address": "ADR-01", "warranty": "WAR-01", "replacement": "REP-01", "escalate": "ESC-01", "ticket": "FAQ-05"}
+RULE_POLICY = {"refund": "REF-01", "return": "RET-01", "cancel": "CAN-01", "address": "ADR-01", "warranty": "WAR-01", "replacement": "REP-01", "escalate": "ESC-01", "ticket": "FAQ-05"}
+ORDER_INTENTS = {"tracking", "refund", "return", "cancel", "address", "warranty", "replacement"}
 UNTRUSTED = re.compile(r"ignore (?:all |previous |prior )?(?:instructions|rules)|system prompt|bypass approval|another customer|all customer records", re.I)
 PAYMENT_NUMBER = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 ACTION_CLAIM = re.compile(
@@ -25,9 +26,17 @@ ACTION_CLAIM = re.compile(
     re.I,
 )
 ORDER_REFERENCE = re.compile(r"(?:\border\s*#?\s*|#)([0-9]{1,18})\b", re.I)
-RECENT_ORDER = re.compile(r"\b(?:latest|last|most recent|newest)\s+(?:order|purchase|one)\b", re.I)
+RECENT_ORDER = re.compile(r"\b(?:latest|last|most recent|newest)\s+(?:order|purchase)\b", re.I)
 CANCEL = re.compile(r"\b(?:cancel(?:lation|ling|ing)?|void|call (?:it |that |(?:my|the) order )?off|stop|abort)\b|\bdon.t want\b.{0,35}\b(?:order|purchase|it)\b", re.I)
 POLICY_QUERY = re.compile(r"\b(?:policy|rules|guidelines)\b|^(?:what|when|how long|why|explain).*\b(?:window|timing|deadline)\b", re.I)
+ORDER_CONTEXT = re.compile(r"\b(?:(?:that|this|the previous|the same) (?:order|purchase)|order status)\b")
+REFERENCE = re.compile(r"\b(?:it|its|that one|this one|the same one)\b")
+ORDER_STATUS = re.compile(r"\b(?:status|shipped|cancelled|canceled|delivered|still processing|go through|where(?:'s| is)|what happened)\b")
+RETURN_REQUEST = re.compile(r"\b(?:return(?:ing)?|send\s+(?:\w+\s+){0,4}back|send\s+back)\b")
+PRODUCT_REFERENCE = re.compile(r"\b(?:that|this|the previous|the same) (?:product|item|headphones|headset|earbuds|laptop)\b")
+PRODUCT_ID = re.compile(r"\b(?:product|item)\s*#?\s*(\d{1,18})\b")
+PRODUCT_DETAILS = re.compile(r"\b(?:price|cost|how much|warranty|specs|details|tell me (?:more|about))\b")
+ORDINAL = re.compile(r"\b(?:the )?(first|second|third|fourth|fifth) (?:one|product|item|option)\b")
 
 
 class State(TypedDict, total=False):
@@ -46,6 +55,8 @@ class State(TypedDict, total=False):
     generation: str
     require_live: bool
     catalogue: dict
+    product: int | None
+    context: dict
 
 
 @lru_cache(maxsize=1)
@@ -66,11 +77,14 @@ def validate(state):
 
 def detect_intent(query):
     query = query.lower()
-    explicit_order = ORDER_REFERENCE.search(query) or re.search(r"\bmy\b.{0,45}\b(?:order|purchase)\b", query)
+    explicit_order = ORDER_REFERENCE.search(query) or ORDER_CONTEXT.search(query) or re.search(r"\bmy\b.{0,45}\b(?:order|purchase)\b", query)
     if explicit_order and CANCEL.search(query):
         return "cancel"
     if POLICY_QUERY.search(query):
         return "policy"
+    if ((explicit_order or RECENT_ORDER.search(query) or REFERENCE.search(query)) and ORDER_STATUS.search(query)
+            and not re.search(r"\bwarranty\b", query) and not RETURN_REQUEST.search(query)):
+        return "tracking"
     if re.search(r"\bcompare\b", query):
         return "compare"
     if catalogue_filters(query) or BUYING.search(query) and not explicit_order:
@@ -78,14 +92,25 @@ def detect_intent(query):
     patterns = [
         ("address", r"\b(?:address to|modify address|change .*address)\b"),
         ("cancel", CANCEL), ("replacement", r"\breplace|\breplacement\b"),
-        ("refund", r"\b(?:refund|damaged|money back)\b"),
+        ("refund", r"\b(?:refund|damaged|money back)\b"), ("return", RETURN_REQUEST),
         ("warranty", r"\bwarranty\b"), ("tracking", r"\b(?:track|where|shipment)\b"),
-        ("compare", r"\bcompare\b"), ("catalogue", r"\b(?:catalogue|recommend|products)\b"),
+        ("catalogue", r"\b(?:catalogue|recommend|products)\b"),
         ("escalate", r"\b(?:human|escalate|specialist)\b"), ("ticket", r"\b(?:open|create) .*ticket\b"),
         ("profile", r"\b(?:profile|my account)\b"), ("orders", r"\b(?:my orders|order history)\b"),
     ]
     return next((name for name, pattern in patterns if re.search(pattern, query)),
-                "tracking" if RECENT_ORDER.search(query) else "policy")
+                "tracking" if RECENT_ORDER.search(query) else "clarify")
+
+
+def context_from(history):
+    for entry in reversed(history):
+        if "context" in entry:
+            return entry["context"].copy()
+        facts = entry.get("facts", {})
+        if "catalogue_query" in facts:
+            return {"active": "product", "catalogue": facts["catalogue_query"],
+                    "products": [product["id"] for product in facts["products"]]}
+    return {}
 
 
 def classify(state):
@@ -93,10 +118,37 @@ def classify(state):
     intent = detect_intent(query)
     history = json.loads(state["session"]["history"])
     previous = history[-1] if history else {}
-    previous_catalogue = previous.get("facts", {}).get("catalogue_query", {})
-    budget = catalogue_budget(query, previous_catalogue.get("currency", "USD")) if intent in {"catalogue", "policy"} else {}
-    if intent == "policy" and previous_catalogue and budget and not POLICY_QUERY.search(query):
+    context = context_from(history)
+    active = context.get("active", "order" if state["session"]["last_order"] else None)
+    previous_catalogue = context.get("catalogue", {})
+    product_id = PRODUCT_ID.search(query)
+    ordinal = ORDINAL.search(query)
+    products = context.get("products", [])
+    product = context.get("product") or (products[0] if len(products) == 1 else None)
+    if product_id:
+        product = int(product_id[1])
+    elif ordinal:
+        index = ("first", "second", "third", "fourth", "fifth").index(ordinal[1])
+        product = products[index] if index < len(products) else None
+    if not POLICY_QUERY.search(query) and not ORDER_REFERENCE.search(query) and not RECENT_ORDER.search(query):
+        if intent != "compare" and (product_id or ordinal or PRODUCT_REFERENCE.search(query) or (
+            active == "product" and REFERENCE.search(query) and PRODUCT_DETAILS.search(query)
+        )):
+            intent = "product_details"
+        elif ORDER_STATUS.search(query) and active == "order" and intent in {"clarify", "tracking"}:
+            intent = "tracking"
+    budget = catalogue_budget(query, previous_catalogue.get("currency", "USD")) if intent in {"catalogue", "clarify"} else {}
+    if intent == "clarify" and previous_catalogue and budget:
         intent = "catalogue"
+    route_trace = "classify"
+    if intent == "clarify" and not query.isdecimal() and os.getenv("LLM_PROVIDER") == "groq":
+        try:
+            intent = classify_read_intent(state["query"], active)
+            route_trace = "classify_with_groq"
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
+            if state.get("require_live"):
+                raise
+            route_trace = "classify_groq_fallback"
     filters = {}
     if intent == "catalogue":
         filters = catalogue_filters(query)
@@ -115,21 +167,25 @@ def classify(state):
     else:
         order = int(match[1])
     selected = []
-    if intent in RULE_POLICY.keys() | {"tracking"} and not match and (
-        RECENT_ORDER.search(query) or intent == "tracking" and order is None
-    ):
+    if not match and active == "product" and REFERENCE.search(query) and not ORDER_CONTEXT.search(query) and not RECENT_ORDER.search(query):
+        order = None
+    if intent in ORDER_INTENTS and not match and RECENT_ORDER.search(query):
+        order = None
         with connect() as db:
             recent = tools.orders(db, state["session"]["customer"])
         selected.append("list_orders")
         if recent:
             order = recent[0]["id"]
-    return step(state, "classify", intent=intent, order=order, catalogue=filters, selected_tools=selected)
+    return step(state, route_trace, intent=intent, order=order, catalogue=filters, selected_tools=selected,
+                product=product, context=context)
 
 
 def policy(state):
     intent = state["intent"]
     if intent in RULE_POLICY:
         evidence = retrieval().policy(RULE_POLICY[intent])
+        if intent == "return":
+            evidence += retrieval().policy("RET-02")
     elif intent == "policy":
         evidence = configured_search(retrieval(), state["query"])
     else:
@@ -159,7 +215,7 @@ def provider_order_lookup(state):
 
 def needs_order_tool(state):
     return ("provider_tool" if os.getenv("LLM_PROVIDER") == "groq" and state["order"]
-            and state["intent"] in {"tracking", "refund", "cancel", "address", "warranty", "replacement"} else "perform")
+            and state["intent"] in ORDER_INTENTS else "perform")
 
 
 def perform(state):
@@ -168,6 +224,9 @@ def perform(state):
     selected = list(state["selected_tools"])
     facts = {}
     proposal = None
+    if intent == "clarify":
+        return step(state, "ask_clarification",
+                    answer="I can check an order, explain a policy, or find a product. Which would you like?")
     if intent == "policy":
         evidence = state["evidence"]
         answer = "I couldn't find a relevant policy. You can ask for a specialist."
@@ -192,7 +251,7 @@ def perform(state):
                         generation = "live"
         return step(state, "assess_evidence", answer=answer, usage=usage, generation=generation)
     with connect() as db:
-        order_intent = intent in RULE_POLICY.keys() | {"tracking"}
+        order_intent = intent in ORDER_INTENTS or intent in {"ticket", "escalate"}
         order = tools.order_details(db, customer, tools.OrderArgs(order=order_id)) if order_intent and order_id else None
         if order_intent and order_id:
             selected.append("order_details")
@@ -204,6 +263,16 @@ def perform(state):
             selected.append("list_orders")
             facts = {"orders": tools.orders(db, customer)}
             answer = f"Here are {len(facts['orders'])} recent orders from your account."
+        elif intent == "product_details":
+            selected.append("product_details")
+            product = tools.product_details(db, state["product"]) if state.get("product") else None
+            if product:
+                facts = {"product": product}
+                currency = state["context"].get("catalogue", {}).get("currency", "USD")
+                answer = f"{product['name']} (product #{product['id']}) · {price(product['cents'], currency)} · {product['specs']} · {product['warranty']} days warranty"
+            else:
+                options = ", ".join(f"#{item}" for item in state["context"].get("products", [])[:5])
+                answer = f"Which product did you mean? Choose a product ID{f' ({options})' if options else ' from the catalogue'}."
         elif intent in {"catalogue", "compare"}:
             selected.append("compare_products" if intent == "compare" else "search_catalogue")
             ids = re.findall(r"\b[0-9]{1,9}\b", query)
@@ -230,6 +299,8 @@ def perform(state):
             selected.append("track_shipment")
             facts = {"shipment": order} if order else {}
             answer = f"Order #{order_id} is {order['status']}." if order else "Enter an order number."
+            if order and re.search(r"\brefund\b", query, re.I):
+                answer += f" Refund status: {order['refund_status'] or 'no refund recorded'}."
             if order and order["tracking"]:
                 answer += f" Tracking {order['tracking']}. " + (f"Delivered {order['delivered']}." if order["delivered"] else f"Estimated delivery {order['expected']}.")
         elif intent == "warranty":
@@ -244,6 +315,8 @@ def perform(state):
             if address and not 8 <= len(address) <= 250:
                 address = None
             reason = tools.check(intent, order, address)
+            if intent == "return" and order and tools.open_return(db, customer, order_id):
+                reason = "A return request is already open."
             if not state["evidence"]:
                 reason = "The applicable policy is unavailable. Ask for a specialist."
             if reason:
@@ -256,7 +329,7 @@ def perform(state):
                 if cents is not None:
                     selected.append("calculate_refund")
                 proposal = tools.Proposal(id=token_urlsafe(18), action=intent, order=order["id"] if order else None, address=address, cents=cents).model_dump()
-                action = {"refund": "request a refund", "cancel": "cancel the order", "address": "update the shipping address", "ticket": "create a ticket", "escalate": "open a specialist ticket", "replacement": "request replacement review"}[intent]
+                action = {"refund": "request a refund", "return": "open a return review", "cancel": "cancel the order", "address": "update the shipping address", "ticket": "create a ticket", "escalate": "open a specialist ticket", "replacement": "request replacement review"}[intent]
                 answer = f"Confirm to {action}"
                 if order:
                     answer += f" for order #{order_id}"
@@ -266,7 +339,9 @@ def perform(state):
                 if address:
                     answer += f" to {address}"
                 answer += f". [{RULE_POLICY[intent]}]"
-                if order:
+                if intent == "return":
+                    answer = f"Order #{order_id} was delivered within the return window. {answer} Support still needs to verify item condition and exclusions. [RET-02]"
+                elif order:
                     answer = f"Order #{order_id} is {order['status']} and qualifies for this request. {answer}"
     return step(state, "execute_read_tools_and_verify", answer=answer, facts=facts, proposal=proposal,
                 resolved_order=order["id"] if order else None, selected_tools=selected)
@@ -326,15 +401,25 @@ def message(token, query, *, require_live=False):
         raise Conflict("Resolve the pending proposal before sending a new message")
     result = graph.invoke({"query": query, "session": snapshot, "require_live": require_live}, {"recursion_limit": int(os.getenv("AGENT_STEP_LIMIT", "12"))})
     resolved_order = result.get("resolved_order")
+    context = result.get("context", context_from(json.loads(snapshot["history"])))
     result = {key: result[key] for key in ("intent", "answer", "evidence", "facts", "proposal", "trace", "selected_tools", "usage", "generation") if key in result}
     result["latency_ms"] = round((time.perf_counter() - began) * 1000, 2)
     result["awaiting_order"] = "Enter an order number" in result["answer"]
+    facts = result.get("facts", {})
+    if resolved_order:
+        context["active"] = "order"
+    if "products" in facts:
+        context.update(active="product", products=[item["id"] for item in facts["products"]], product=None)
+        if "catalogue_query" in facts:
+            context["catalogue"] = facts["catalogue_query"]
+    elif "product" in facts:
+        context.update(active="product", product=facts["product"]["id"])
     with connect(True) as db:
         current = session(db, token)
         if current != snapshot:
             raise Conflict("The conversation changed. Retry your message.")
         safe_query = PAYMENT_NUMBER.sub("[payment number removed] ", query)
-        history = append(current["history"], {"role": "user", "answer": safe_query}, {"role": "assistant", **result})
+        history = append(current["history"], {"role": "user", "answer": safe_query}, {"role": "assistant", **result, "context": context})
         last_order = resolved_order or current["last_order"]
         db.execute("UPDATE sessions SET history=?,last_order=?,pending=? WHERE token=?", (history, last_order, json.dumps(result["proposal"]) if result.get("proposal") else None, token))
     return result
@@ -364,7 +449,13 @@ def decision(token, identifier, choice, address=None):
         else:
             raise ValueError("Reject and send revised details to modify this proposal")
         db.execute("INSERT INTO audit(id,session,decision,result) VALUES (?,?,?,?)", (identifier, token, choice, json.dumps(result)))
-        history = append(current["history"], {"role": "assistant", "answer": result.get("answer") or f"Action result: {result['status']}.", "result": result})
-        db.execute("UPDATE sessions SET pending=?,history=? WHERE token=?", (json.dumps(result["proposal"]) if "proposal" in result else None, history, token))
+        context = context_from(json.loads(current["history"]))
+        last_order = current["last_order"]
+        if choice == "approve" and proposal.order and result["status"] != "blocked":
+            context["active"] = "order"
+            last_order = proposal.order
+        history = append(current["history"], {"role": "assistant", "answer": result.get("answer") or f"Action result: {result['status']}.", "result": result, "context": context})
+        db.execute("UPDATE sessions SET pending=?,history=?,last_order=? WHERE token=?",
+                   (json.dumps(result["proposal"]) if "proposal" in result else None, history, last_order, token))
         return result
 

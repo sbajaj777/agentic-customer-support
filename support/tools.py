@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from support.db import TODAY, one, rows
 
-Action = Literal["refund", "cancel", "address", "ticket", "escalate", "replacement"]
+Action = Literal["refund", "return", "cancel", "address", "ticket", "escalate", "replacement"]
 
 
 class Proposal(BaseModel):
@@ -52,8 +52,17 @@ def compare(db, first, second):
     return rows(db, "SELECT * FROM products WHERE id IN (?,?) ORDER BY id", first, second)
 
 
+def product_details(db, product):
+    return one(db, "SELECT * FROM products WHERE id=?", product)
+
+
 def tickets(db, customer):
     return rows(db, "SELECT id,order_id,category,status FROM tickets WHERE customer=? ORDER BY id DESC LIMIT 50", customer)
+
+
+def open_return(db, customer, order):
+    return one(db, "SELECT id FROM tickets WHERE customer=? AND order_id=? AND category='return' AND status='open'",
+               customer, order)
 
 
 def days_since(delivered):
@@ -79,10 +88,12 @@ def check(action, order, address=None):
         return "Only processing orders qualify."
     if action == "address" and not address:
         return "Provide the complete replacement address using the format “address to 123 Demo Lane, Example City”."
-    if action in {"refund", "replacement"}:
+    if action in {"refund", "return", "replacement"}:
         age = days_since(order["delivered"])
         if age is None or not 0 <= age <= 30:
             return "This request requires delivery within the last 30 days."
+    if action == "return" and order["status"] not in {"delivered", "damaged"}:
+        return "Only delivered orders that have not already been returned qualify for return review."
     if action == "replacement" and order["status"] != "damaged":
         return "Replacement review requires a damaged order."
     if action == "refund" and (
@@ -101,6 +112,8 @@ def execute(db, customer, proposal: Proposal):
     if reason:
         return {"status": "blocked", "message": reason}
     action = proposal.action
+    if action == "return" and open_return(db, customer, proposal.order):
+        return {"status": "blocked", "message": "A return request is already open."}
     if action == "refund":
         amount = refund_amount(order)
         if amount != proposal.cents:

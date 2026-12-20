@@ -49,6 +49,10 @@ def test_real_groq_tool_and_approval(tmp_path, monkeypatch):
     foreign = agent.message(visitor, "Track order #1", require_live=True)
     assert "provider_tool_skipped_unavailable_order" in foreign["trace"] and "unavailable" in foreign["answer"].lower()
     assert agent.decision(owner, identifier, "approve")["status"] == "cancelled"
+    reply = agent.message(owner, "Any movement on the parcel?", require_live=True)
+    assert "classify_with_groq" in reply["trace"]
+    assert "provider_tool_validated" in reply["trace"]
+    assert reply["facts"]["shipment"]["status"] == "cancelled"
     assert agent.decision(owner, identifier, "approve")["status"] == "cancelled"
     with db.connect() as connection:
         assert db.one(connection, "SELECT COUNT(*) AS count FROM audit WHERE id=?", identifier)["count"] == 1
