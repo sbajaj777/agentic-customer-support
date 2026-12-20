@@ -10,11 +10,12 @@ The credential-free benchmark uses 360 labelled cases. The full BM25 run measure
 
 The approved CPU semantic dependencies and model weights are installed. The real embedding, reranking and FAISS reload test passed. On 180 held-out policy queries, hybrid retrieval achieved 1.000 MRR, dense achieved 0.947, BM25 achieved 0.994, and hybrid with the cross-encoder achieved 0.800. The live provider comparison requires a configured credential or a local Ollama model. Public hosting has not been enabled. Docker Compose is prepared for local use and has not been executed here.
 
-The demo uses deterministic intent routing, SQLite session snapshots, and a synthetic account selector. Public use requires identity integration and per-visitor isolation. The template-heavy benchmark and identifier-level citation checks limit what the quality results establish. The human review worksheet awaits independent ratings. Git has a generic, unverified identity and the repository has no commits.
+The demo uses deterministic intent routing, SQLite session snapshots, and a synthetic account selector. Real customer use requires identity integration. The template-heavy benchmark and identifier-level citation checks limit what the quality results establish. The human review worksheet awaits independent ratings.
 
 ## Follow-up
 
 - Groq `openai/gpt-oss-20b` is configured locally through Git-ignored `.env`. The live generation and native tool workflow tests both passed. The 18-topic live panel is complete. Base LLM, Standard RAG, and Agentic RAG matched 4, 17, and 17 expected phrases and returned 0, 15, and 18 expected citations respectively. The agent displayed 14 live completions and four extractive fallbacks. See the [live report](results/followup/LIVE_REPORT.md).
 - The development-only reranking study and frozen regression run are in [the follow-up report](results/followup/REPORT.md). The 24 original routing misses were resolved on the existing held-out benchmark, and all 24 transaction runs passed. Heading-aware reranking recovered most of the ranking loss. The blended ranker matched hybrid quality at higher latency.
 - API sessions now isolate synthetic records by visitor, including visitors who select the same customer. The Compose file keeps the API internal, and both containers are configured as non-root. See [deployment security](docs/deployment-security.md) for target-host checks still required before any publication request.
+- The public GitHub repository is on `main`. GitHub linked the first commit to Shivam Bajaj's `sbajaj777` account. The Streamlit cloud entry point passed its local smoke test, and the hosted release awaits the account deployment step. [Public repository](https://github.com/sbajaj777/agentic-customer-support)
 
