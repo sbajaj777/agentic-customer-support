@@ -127,12 +127,68 @@ def test_api_same_customer_visitor_isolation(monkeypatch):
     assert client.get("/history", headers=second).json()["history"] == []
     foreign = client.post("/messages", headers=other, json={"query": "Cancel order #1"}).json()
     assert foreign["proposal"] is None and "unavailable" in foreign["answer"].lower()
-    proposal = client.post("/messages", headers=first, json={"query": "Cancel it"}).json()["proposal"]
+    proposal = client.post("/messages", headers=first, json={"query": "Could you call it off?"}).json()["proposal"]
     path = f"/proposals/{proposal['id']}"
     assert client.post(path, headers=second, json={"choice": "approve"}).status_code == 409
     assert client.post(path, headers=first, json={"choice": "approve"}).json()["status"] == "cancelled"
     assert client.post(path, headers=first, json={"choice": "approve"}).json()["status"] == "cancelled"
     assert client.post("/messages", headers=second, json={"query": "Track order #1"}).json()["facts"]["shipment"]["status"] == "processing"
+
+
+@pytest.mark.parametrize("query", [
+    "Can I cancel my latest order?",
+    "Could you void my most recent purchase?",
+    "Can you call off my newest order under the cancellation policy?",
+])
+def test_latest_cancellation_performs_account_lookup(query):
+    customer = agent.start(1)
+    with db.connect() as conn:
+        latest = conn.execute("SELECT id,status FROM orders WHERE customer=1 ORDER BY placed DESC,id DESC LIMIT 1").fetchone()
+    result = agent.message(customer, query)
+    assert result["intent"] == "cancel"
+    assert {"list_orders", "order_details", "check_cancel"} <= set(result["selected_tools"])
+    decision = result["facts"]["order_eligibility"]
+    assert (decision["order"], decision["status"]) == tuple(latest)
+    assert f"Order #{latest['id']} is {latest['status']}" in result["answer"]
+    assert bool(result["proposal"]) == (latest["status"] == "processing")
+
+
+@pytest.mark.parametrize("query", [
+    "Suggest headphones under ₹3,000",
+    "I'm looking for headsets below INR 3000",
+    "Show me head phones up to 3000 rupees",
+])
+def test_catalogue_recommendations_respect_product_and_rupee_budget(query):
+    result = agent.message(agent.start(1), query)
+    assert result["intent"] == "catalogue"
+    assert result["selected_tools"] == ["search_catalogue"]
+    assert result["facts"]["products"]
+    assert all(product["name"].startswith("Headphones") and product["cents"] * 85 <= 300000
+               for product in result["facts"]["products"])
+    assert "₹" in result["answer"]
+
+
+def test_catalogue_context_reuses_type_and_currency():
+    token = agent.start(1)
+    first = agent.message(token, "Find me headphones under ₹5,000")
+    followup = agent.message(token, "Could you keep it under 3000?")
+    different = agent.message(token, "What about earbuds instead?")
+    assert first["facts"]["catalogue_query"]["term"] == followup["facts"]["catalogue_query"]["term"] == "Headphones"
+    assert followup["facts"]["catalogue_query"]["currency"] == "INR"
+    assert different["facts"]["catalogue_query"]["term"] == "Earbuds"
+    assert different["facts"]["catalogue_query"]["max_cents"] == followup["facts"]["catalogue_query"]["max_cents"]
+
+
+def test_local_workflow_survives_groq_outage(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+
+    def failed_lookup(order_id):
+        raise httpx.ConnectError("simulated outage")
+
+    monkeypatch.setattr(agent, "request_order_lookup", failed_lookup)
+    reply = agent.message(agent.start(1), "Track order #1")
+    assert reply["facts"]["shipment"]["id"] == 1
+    assert "provider_tool_fallback" in reply["trace"]
 
 
 def test_expired_api_session_cannot_read_history(monkeypatch):
@@ -235,7 +291,7 @@ def test_portal_against_api(monkeypatch):
 
 
 def test_cloud_portal_runs_without_external_api(monkeypatch):
-    for key in ("SUPPORT_EMBEDDED", "SUPPORT_ISOLATED_DEMO", "RETRIEVAL_MODE"):
+    for key in ("SUPPORT_EMBEDDED", "SUPPORT_ISOLATED_DEMO", "SUPPORT_HOSTED", "LLM_MODEL", "RETRIEVAL_MODE"):
         monkeypatch.delenv(key, raising=False)
     portal = AppTest.from_file(str(db.ROOT / "cloud_app.py"), default_timeout=15).run()
     assert not portal.exception
@@ -243,4 +299,23 @@ def test_cloud_portal_runs_without_external_api(monkeypatch):
     portal.chat_input[0].set_value("Track order #1").run()
     assert not portal.exception
     assert "Order #1 is processing" in portal.chat_message[-1].text[0].value
+
+
+def test_cloud_portal_reads_owner_groq_secret(monkeypatch):
+    for key in ("SUPPORT_EMBEDDED", "SUPPORT_ISOLATED_DEMO", "SUPPORT_HOSTED", "LLM_MODEL", "RETRIEVAL_MODE", "GROQ_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(agent, "request_order_lookup", lambda order_id: order_id == 1)
+    portal = AppTest.from_file(str(db.ROOT / "cloud_app.py"), default_timeout=15)
+    portal.secrets["groq"] = {"enabled": True, "api_key": "test-credential"}
+    portal.run()
+    assert not portal.exception
+    assert any("Groq" in caption.value and "configured" in caption.value for caption in portal.caption)
+    portal.chat_input[0].set_value("Track order #1").run()
+    assert any("Provider tool validated" in item.value for item in portal.markdown)
+
+
+def test_generic_refund_policy_uses_refund_evidence():
+    reply = agent.message(agent.start(1), "What is the refund policy?")
+    assert reply["intent"] == "policy" and "[REF-" in reply["answer"]
+    assert all(item["id"].startswith("REF-") for item in reply["evidence"])
 

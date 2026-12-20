@@ -134,7 +134,15 @@ The [follow-up evaluation](results/followup/REPORT.md) records the development r
 
 ### Streamlit Community Cloud
 
-Select this GitHub repository, its default branch, `cloud_app.py` as the entry point, and Python 3.12. The public entry point runs FastAPI inside the Streamlit process and uses BM25, the synthetic visitor sandbox, and extractive policy answers. It starts with an empty Secrets panel. The separate backend and live Groq workflow are available in the local setup. [Streamlit deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+Select this GitHub repository, its default branch, `cloud_app.py` as the entry point, and Python 3.12. The public entry point runs FastAPI inside Streamlit with BM25 and isolated synthetic visitor data. Order and catalogue tools run with an empty Secrets panel. To enable live Groq, add the following through the owner's Streamlit Secrets settings. Use a Free-plan project key. The public process caps Groq at eight requests per minute and 75 per rolling day. When Groq is unavailable, the deterministic tools and extractive policy answers remain usable. [Streamlit deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+
+```toml
+[groq]
+enabled = true
+api_key = "YOUR_GROQ_KEY"
+```
+
+The Agent activity panel shows provider configuration and the per-turn execution path. A native tool validation or a live answer confirms that a provider request succeeded. INR catalogue budgets use a fixed demo conversion of ₹85 per US dollar.
 
 Generate a key on a Groq Free-plan project and save it in the repository's ignored `.env` as `GROQ_API_KEY`. Set `LLM_PROVIDER=groq` and `LLM_MODEL=openai/gpt-oss-20b`. Verify the project is on the Free plan in the provider console before running live commands. The 18-topic panel takes up to 54 requests. The full 180-case comparison takes up to 540 requests and should be resumed across quota resets. [Groq API keys](https://console.groq.com/keys) · [Groq Free plan limits](https://console.groq.com/docs/rate-limits)
 

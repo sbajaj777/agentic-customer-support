@@ -13,6 +13,12 @@ from support.db import DATA
 POLICY = Path(__file__).with_name("policies.md")
 EMBEDDING = "sentence-transformers/all-MiniLM-L6-v2"
 RERANKER = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+POLICY_TOPICS = {
+    "REF": r"\brefunds?\b",
+    "CAN": r"\bcancel(?:l?ation|led|ed)?\b",
+    "RET": r"\breturns?\b",
+    "WAR": r"\bwarrant(?:y|ies)\b",
+}
 
 
 def tokens(string):
@@ -20,12 +26,14 @@ def tokens(string):
 
 
 def configured_search(retriever, query):
+    topics = [prefix for prefix, pattern in POLICY_TOPICS.items() if re.search(pattern, query, re.I)]
     return retriever.search(
         query,
         k=int(os.getenv("RETRIEVAL_TOP_K", "4")),
         mode=os.getenv("RETRIEVAL_MODE", "bm25"),
         threshold=float(os.getenv("RETRIEVAL_THRESHOLD", "0")),
         rerank_k=int(os.getenv("RERANK_TOP_K", "12")),
+        id_prefix=topics[0] + "-" if len(topics) == 1 else None,
     )
 
 
@@ -114,7 +122,7 @@ class Retriever:
         scores = self.cross.predict([(query, passage) for passage in passages], show_progress_bar=False)
         return tuple(i for _, i in sorted(zip(scores, ordered), reverse=True))
 
-    def search(self, query, k=4, mode="bm25", filters=None, threshold=0.0, rerank_k=12):
+    def search(self, query, k=4, mode="bm25", filters=None, threshold=0.0, rerank_k=12, id_prefix=None):
         query = re.sub(r"\b(send back|money back|stop order)\b", lambda m: {"send back": "return", "money back": "refund", "stop order": "cancel"}[m.group()], query.lower())
         candidates = {}
         sparse = self.sparse.get_scores(tokens(query))
@@ -128,6 +136,8 @@ class Retriever:
         for ranking in rankings:
             rank = 0
             for i, score in ranking:
+                if id_prefix and not self.docs[i]["id"].startswith(id_prefix):
+                    continue
                 if filters and any(self.docs[i].get(key) != value for key, value in filters.items()):
                     continue
                 rank += 1

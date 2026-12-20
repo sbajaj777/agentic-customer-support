@@ -1,6 +1,9 @@
 import json
 import os
 import re
+import time
+from collections import deque
+from threading import Lock
 
 import httpx
 from dotenv import load_dotenv
@@ -15,6 +18,31 @@ DEFAULTS = {
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", ""),
     "ollama": ("http://127.0.0.1:11434/v1", "", ""),
 }
+_hosted_requests = deque()
+_hosted_lock = Lock()
+
+
+def provider_status():
+    provider = os.getenv("LLM_PROVIDER", "")
+    settings = DEFAULTS.get(provider)
+    if settings is None:
+        return {"provider": None, "model": None, "configured": False}
+    _, variable, default = settings
+    key_present = not variable or bool(os.getenv(variable) or (provider == "gemini" and os.getenv("GOOGLE_API_KEY")))
+    model = os.getenv("LLM_MODEL") or default
+    return {"provider": provider, "model": model, "configured": bool(model and key_present)}
+
+
+def reserve_hosted_request():
+    if os.getenv("SUPPORT_HOSTED") != "1":
+        return
+    with _hosted_lock:
+        now = time.monotonic()
+        while _hosted_requests and _hosted_requests[0] <= now - 86400:
+            _hosted_requests.popleft()
+        if len(_hosted_requests) >= 75 or sum(when > now - 60 for when in _hosted_requests) >= 8:
+            raise RuntimeError("Hosted model request budget reached")
+        _hosted_requests.append(now)
 
 
 def normalize_citations(answer):
@@ -30,6 +58,7 @@ def provider_request(messages, **options):
     model = os.getenv("LLM_MODEL") or default
     if not model or (variable and not key):
         raise RuntimeError("Configure the model name and provider credentials")
+    reserve_hosted_request()
     payload = {
         "model": model,
         "messages": messages,
@@ -37,7 +66,8 @@ def provider_request(messages, **options):
         "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "512")),
         **options,
     }
-    with httpx.Client(timeout=float(os.getenv("LLM_TIMEOUT", "15")), transport=httpx.HTTPTransport(retries=1)) as client:
+    retry_count = 0 if os.getenv("SUPPORT_HOSTED") == "1" else 1
+    with httpx.Client(timeout=float(os.getenv("LLM_TIMEOUT", "15")), transport=httpx.HTTPTransport(retries=retry_count)) as client:
         response = client.post(f"{base}/chat/completions", json=payload, headers={"Authorization": f"Bearer {key}"} if key else {})
         response.raise_for_status()
     return response.json(), model

@@ -2,8 +2,14 @@ import random
 from datetime import date, timedelta
 
 from support.db import TODAY, connect, init
+from support.catalogue_query import PRODUCT_TYPES
 
 CATEGORIES = ("Computing", "Audio", "Home", "Outdoor", "Office")
+
+
+def product_name(index, category):
+    kind = PRODUCT_TYPES[category][(index // len(CATEGORIES)) % 3]
+    return f"{kind} Series {index}"
 
 
 def seed():
@@ -20,10 +26,14 @@ def seed():
     today = date.fromisoformat(TODAY)
     with connect(True) as db:
         if db.execute("SELECT count(*) FROM customers").fetchone()[0]:
+            legacy = db.execute("SELECT id,category FROM products WHERE name = category || ' Series ' || id").fetchall()
+            db.executemany("UPDATE products SET name=? WHERE id=?", [
+                (product_name(row["id"], row["category"]), row["id"]) for row in legacy
+            ])
             return
         db.executemany("INSERT INTO customers VALUES (?,?)", [(i, name(i)) for i in range(1, 5001)])
         products = [
-            (i, f"{category} Series {i}", category, rng.randrange(1500, 90000), rng.choice([90, 365, 730]), rng.choice(["Standard", "Compact", "Premium"]))
+            (i, product_name(i, category), category, rng.randrange(1500, 90000), rng.choice([90, 365, 730]), rng.choice(["Standard", "Compact", "Premium"]))
             for i in range(1, 1001) for category in [CATEGORIES[i % len(CATEGORIES)]]
         ]
         db.executemany("INSERT INTO products VALUES (?,?,?,?,?,?)", products)

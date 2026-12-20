@@ -83,9 +83,16 @@ try:
                 st.rerun()
         with inspection:
             st.subheader("Agent activity")
+            provider = api("GET", "/provider")
+            if provider["configured"]:
+                st.caption(f"{provider['provider'].title()} · {provider['model']} configured")
+            else:
+                st.caption("Local tools · live model disabled")
             last = next((e for e in reversed(state["history"]) if "trace" in e), None)
             if last:
                 st.caption(f"{last['intent'].title()} · {last['latency_ms']} ms")
+                if last.get("generation"):
+                    st.caption(f"Answer mode · {last['generation'].replace('_', ' ')}")
                 for stage in last["trace"]:
                     st.write(stage.replace("_", " ").capitalize())
                 if last.get("selected_tools"):

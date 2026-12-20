@@ -47,7 +47,7 @@ def test_real_groq_tool_and_approval(tmp_path, monkeypatch):
     with pytest.raises(agent.Conflict):
         agent.decision(visitor, identifier, "approve")
     foreign = agent.message(visitor, "Track order #1", require_live=True)
-    assert "provider_tool_validated" in foreign["trace"] and "unavailable" in foreign["answer"].lower()
+    assert "provider_tool_skipped_unavailable_order" in foreign["trace"] and "unavailable" in foreign["answer"].lower()
     assert agent.decision(owner, identifier, "approve")["status"] == "cancelled"
     assert agent.decision(owner, identifier, "approve")["status"] == "cancelled"
     with db.connect() as connection:

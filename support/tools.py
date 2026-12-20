@@ -38,9 +38,14 @@ def order_details(db, customer, args: OrderArgs):
         WHERE o.customer=? AND o.id=?""", customer, args.order)
 
 
-def catalogue(db, term=""):
-    like = f"%{term}%"
-    return rows(db, "SELECT * FROM products WHERE name LIKE ? OR category LIKE ? ORDER BY id LIMIT 12", like, like)
+def catalogue(db, term="", max_cents=None):
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    like = f"%{escaped}%"
+    return rows(db, """SELECT * FROM products
+        WHERE (name LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')
+          AND (? IS NULL OR cents <= ?)
+        ORDER BY CASE WHEN ? IS NOT NULL THEN cents END, id LIMIT 12""",
+        like, like, max_cents, max_cents, max_cents)
 
 
 def compare(db, first, second):

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from support import agent, sandbox, tools
 from support.db import connect, ROOT
+from support.llm import provider_status
 
 app = FastAPI(title="Northline Market Support", version="1.0")
 
@@ -34,6 +35,7 @@ class Reply(BaseModel):
     trace: list[str]
     selected_tools: list[str] = []
     latency_ms: float
+    generation: str | None = None
 
 
 class Decision(BaseModel):
@@ -97,6 +99,11 @@ def health():
     if not ready:
         raise HTTPException(503, "Initialize the demo database")
     return {"status": "ready"}
+
+
+@app.get("/provider")
+def provider():
+    return provider_status()
 
 
 @app.post("/sessions", response_model=SessionResponse, status_code=201)
